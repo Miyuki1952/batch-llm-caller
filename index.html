@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LLM batch caller</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f7f9;
+      --panel: #ffffff;
+      --text: #1f2937;
+      --muted: #657085;
+      --border: #d8dee9;
+      --accent: #2563eb;
+      --accent-dark: #1d4ed8;
+      --error: #b42318;
+      --success: #0f766e;
+      --shadow: 0 12px 30px rgba(31, 41, 55, 0.08);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.5;
+    }
+
+    main {
+      width: min(100% - 32px, 720px);
+      margin: 48px auto;
+      padding: 32px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-shadow: var(--shadow);
+    }
+
+    h1 {
+      margin: 0 0 28px;
+      font-size: 2rem;
+      line-height: 1.15;
+    }
+
+    .field {
+      display: grid;
+      gap: 8px;
+      margin-bottom: 22px;
+    }
+
+    label {
+      font-weight: 650;
+    }
+
+    textarea,
+    input[type="text"],
+    input[type="file"] {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #fff;
+      color: var(--text);
+      font: inherit;
+    }
+
+    textarea,
+    input[type="text"] {
+      padding: 11px 12px;
+    }
+
+    textarea {
+      min-height: 140px;
+      resize: vertical;
+    }
+
+    input[type="file"] {
+      padding: 10px;
+    }
+
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 42px;
+      padding: 10px 16px;
+      border: 0;
+      border-radius: 6px;
+      background: var(--accent);
+      color: #fff;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    button:hover:not(:disabled) {
+      background: var(--accent-dark);
+    }
+
+    button:disabled {
+      cursor: not-allowed;
+      opacity: 0.58;
+    }
+
+    #downloadButton {
+      display: none;
+      margin-top: 18px;
+      background: var(--success);
+    }
+
+    #status {
+      min-height: 28px;
+      margin: 22px 0;
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #f9fafb;
+      color: var(--muted);
+      white-space: pre-wrap;
+    }
+
+    #status.error {
+      border-color: #fecaca;
+      background: #fff5f5;
+      color: var(--error);
+    }
+
+    #status.done {
+      border-color: #99f6e4;
+      background: #f0fdfa;
+      color: var(--success);
+    }
+
+    .results {
+      display: grid;
+      gap: 14px;
+      margin-top: 22px;
+    }
+
+    .result-row {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      background: #fff;
+    }
+
+    .result-heading {
+      padding: 10px 12px;
+      background: #f3f5f8;
+      color: var(--muted);
+      font-weight: 700;
+    }
+
+    .result-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0;
+    }
+
+    .result-cell {
+      min-width: 0;
+      padding: 12px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .result-cell + .result-cell {
+      border-left: 1px solid var(--border);
+    }
+
+    .cell-label {
+      display: block;
+      margin-bottom: 6px;
+      color: var(--muted);
+      font-size: 0.85rem;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+
+    @media (max-width: 640px) {
+      main {
+        width: min(100% - 20px, 720px);
+        margin: 20px auto;
+        padding: 22px;
+      }
+
+      .result-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .result-cell + .result-cell {
+        border-left: 0;
+        border-top: 1px solid var(--border);
+      }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>LLM batch caller</h1>
+
+    <div class="field">
+      <label for="systemPrompt">System prompt</label>
+      <textarea id="systemPrompt" placeholder="Paste the system prompt here"></textarea>
+    </div>
+
+    <div class="field">
+      <label for="promptFile">Prompt file</label>
+      <input id="promptFile" type="file" accept=".txt,.csv,text/plain,text/csv">
+    </div>
+
+    <div class="field">
+      <label for="modelName">Model name</label>
+      <input id="modelName" type="text" value="qwen3.5-0.8b">
+    </div>
+
+    <button id="runButton" type="button">Run</button>
+
+    <div id="status" aria-live="polite">Choose a .txt or .csv file to begin.</div>
+
+    <section id="results" class="results" aria-live="polite"></section>
+
+    <button id="downloadButton" type="button">Download CSV</button>
+  </main>
+
+  <script>
+    const endpoint = "http://localhost:1234/v1/chat/completions";
+    const systemPromptEl = document.getElementById("systemPrompt");
+    const fileEl = document.getElementById("promptFile");
+    const modelNameEl = document.getElementById("modelName");
+    const runButton = document.getElementById("runButton");
+    const statusEl = document.getElementById("status");
+    const resultsEl = document.getElementById("results");
+    const downloadButton = document.getElementById("downloadButton");
+    let results = [];
+
+    runButton.addEventListener("click", runBatch);
+    downloadButton.addEventListener("click", downloadCsv);
+
+    function setStatus(message, state) {
+      statusEl.textContent = message;
+      statusEl.className = state || "";
+    }
+
+    function readFile(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("Could not read the selected file."));
+        reader.readAsText(file);
+      });
+    }
+
+    function parseLines(text) {
+      return text
+        .replace(/^\uFEFF/, "")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+    }
+
+    async function runBatch() {
+      const file = fileEl.files[0];
+      const model = modelNameEl.value.trim() || "qwen3.5-0.8b";
+      const systemPrompt = systemPromptEl.value;
+
+      if (!file) {
+        setStatus("Please choose a .txt or .csv file first.", "error");
+        return;
+      }
+
+      runButton.disabled = true;
+      downloadButton.style.display = "none";
+      results = [];
+      resultsEl.innerHTML = "";
+
+      try {
+        const text = await readFile(file);
+        const prompts = parseLines(text);
+
+        if (prompts.length === 0) {
+          setStatus("The selected file did not contain any prompt lines.", "error");
+          return;
+        }
+
+        for (let index = 0; index < prompts.length; index += 1) {
+          const rowNumber = index + 1;
+          const input = prompts[index];
+          setStatus(`Processing row ${rowNumber} of ${prompts.length}...`);
+
+          const response = await callChatCompletion(model, systemPrompt, input);
+          const result = { row_number: rowNumber, input, response };
+          results.push(result);
+          renderResult(result);
+
+          setStatus(`Processed ${rowNumber} of ${prompts.length}.`);
+        }
+
+        setStatus(`Done. Processed ${prompts.length} row${prompts.length === 1 ? "" : "s"}.`, "done");
+        downloadButton.style.display = "inline-flex";
+      } catch (error) {
+        setStatus(error.message || String(error), "error");
+      } finally {
+        runButton.disabled = false;
+      }
+    }
+
+    async function callChatCompletion(model, systemPrompt, userPrompt) {
+      try {
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: userPrompt }
+            ]
+          })
+        });
+
+        if (!response.ok) {
+          const errorText = await response.text();
+          return `Error: HTTP ${response.status}${errorText ? ` - ${errorText}` : ""}`;
+        }
+
+        const data = await response.json();
+        return data.choices?.[0]?.message?.content || "";
+      } catch (error) {
+        return `Error: ${error.message || String(error)}`;
+      }
+    }
+
+    function renderResult(result) {
+      const article = document.createElement("article");
+      article.className = "result-row";
+
+      const heading = document.createElement("div");
+      heading.className = "result-heading";
+      heading.textContent = `Row ${result.row_number}`;
+
+      const grid = document.createElement("div");
+      grid.className = "result-grid";
+
+      const inputCell = createResultCell("Input", result.input);
+      const responseCell = createResultCell("Response", result.response);
+
+      grid.append(inputCell, responseCell);
+      article.append(heading, grid);
+      resultsEl.appendChild(article);
+    }
+
+    function createResultCell(label, text) {
+      const cell = document.createElement("div");
+      cell.className = "result-cell";
+
+      const labelEl = document.createElement("span");
+      labelEl.className = "cell-label";
+      labelEl.textContent = label;
+
+      const textEl = document.createElement("div");
+      textEl.textContent = text;
+
+      cell.append(labelEl, textEl);
+      return cell;
+    }
+
+    function csvEscape(value) {
+      const text = String(value ?? "");
+      if (/[",\r\n]/.test(text)) {
+        return `"${text.replace(/"/g, '""')}"`;
+      }
+      return text;
+    }
+
+    function downloadCsv() {
+      const header = ["row_number", "input", "response"];
+      const rows = results.map((result) => [
+        result.row_number,
+        result.input,
+        result.response
+      ]);
+      const csv = [header, ...rows]
+        .map((row) => row.map(csvEscape).join(","))
+        .join("\r\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "results.csv";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    }
+  </script>
+</body>
+</html>
