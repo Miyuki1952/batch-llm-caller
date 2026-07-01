@@ -206,7 +206,14 @@
 
     <div class="field">
       <label for="systemPrompt">System prompt</label>
-      <textarea id="systemPrompt" placeholder="Paste the system prompt here"></textarea>
+      <textarea id="systemPrompt" placeholder="Paste the system prompt here">You are a named entity recognition system. Extract named entities from the user's sentence.
+
+Return only valid JSON in this shape:
+[
+  {"text": "entity text", "type": "PERSON|ORG|LOCATION|DATE|TIME|MONEY|PERCENT|PRODUCT|EVENT|WORK_OF_ART|LAW|LANGUAGE|OTHER"}
+]
+
+If there are no named entities, return [].</textarea>
     </div>
 
     <div class="field">
@@ -221,7 +228,7 @@
 
     <button id="runButton" type="button">Run</button>
 
-    <div id="status" aria-live="polite">Choose a .txt or .csv file to begin.</div>
+    <div id="status" aria-live="polite">Ready to run sample-sentences.txt, or choose a .txt/.csv file.</div>
 
     <section id="results" class="results" aria-live="polite"></section>
 
@@ -230,6 +237,7 @@
 
   <script>
     const endpoint = "http://localhost:1234/v1/chat/completions";
+    const samplePromptPath = "sample-sentences.txt";
     const systemPromptEl = document.getElementById("systemPrompt");
     const fileEl = document.getElementById("promptFile");
     const modelNameEl = document.getElementById("modelName");
@@ -269,18 +277,13 @@
       const model = modelNameEl.value.trim() || "qwen3.5-0.8b";
       const systemPrompt = systemPromptEl.value;
 
-      if (!file) {
-        setStatus("Please choose a .txt or .csv file first.", "error");
-        return;
-      }
-
       runButton.disabled = true;
       downloadButton.style.display = "none";
       results = [];
       resultsEl.innerHTML = "";
 
       try {
-        const text = await readFile(file);
+        const text = file ? await readFile(file) : await readSamplePrompts();
         const prompts = parseLines(text);
 
         if (prompts.length === 0) {
@@ -308,6 +311,16 @@
       } finally {
         runButton.disabled = false;
       }
+    }
+
+    async function readSamplePrompts() {
+      const response = await fetch(samplePromptPath, { cache: "no-cache" });
+
+      if (!response.ok) {
+        throw new Error(`Could not load ${samplePromptPath}. Choose a .txt or .csv file instead.`);
+      }
+
+      return response.text();
     }
 
     async function callChatCompletion(model, systemPrompt, userPrompt) {
